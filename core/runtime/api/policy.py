@@ -56,6 +56,8 @@ class ApprovalResponse(BaseModel):
     status: str  # pending, granted, denied, expired
     created_at: str
     expires_at: str
+    capability: Optional[str] = None
+    resource: Optional[str] = None
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -255,6 +257,8 @@ async def get_approval(approval_id: str, engine=Depends(get_policy_engine_dep)) 
     return ApprovalResponse(
         approval_id=approval.approval_id,
         status=approval.status.value,
+        capability=approval.capability.value,
+        resource=approval.context.get("resource"),
         created_at=approval.created_at.isoformat(),
         expires_at=approval.expires_at.isoformat() if approval.expires_at else "",
     )

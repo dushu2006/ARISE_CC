@@ -151,12 +151,14 @@ class CapabilityGrant:
             return False
         if self.expires_at and datetime.now(timezone.utc) > self.expires_at:
             return False
-        if resource and not self._matches_scope(resource):
+        if not self._matches_scope(resource or ""):
             return False
         return True
 
     def _matches_scope(self, resource: str) -> bool:
         """Check if resource matches grant scope patterns."""
+        if "exact" in self.scope:
+            return resource == self.scope["exact"]
         patterns = self.scope.get("patterns", [])
         if not patterns:
             return True

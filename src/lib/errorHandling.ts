@@ -4,7 +4,7 @@ export interface AriseError {
   code: string;
   message: string;
   recoverable: boolean;
-  retry_after?: number;
+  retry_after?: number | null;
   suggested_actions?: string[];
   context: ErrorContext;
 }
@@ -15,6 +15,7 @@ export interface ErrorContext {
   component: string;
   operation: string;
   correlation_id: string;
+  causation_id?: string;
   task_id?: string;
   agent_id?: string;
   session_id?: string;
@@ -32,7 +33,7 @@ export class AriseAPIError extends Error {
   }
 
   get retryAfter(): number | undefined {
-    return this.error.retry_after;
+    return this.error.retry_after ?? undefined;
   }
 
   get suggestedActions(): string[] {
@@ -48,12 +49,27 @@ export class AriseAPIError extends Error {
   }
 }
 
-export async function handleAPIResponse<T>(response: Response): Promise<T> {
+export async function handleAPIResponse<T>(response: Response): Promise<T | undefined> {
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new AriseAPIError(errorData.error);
+    const body = await response.json().catch(() => null);
+    const detail = body?.error ?? body;
+    const context = createErrorContext('http', response.url, {
+      correlation_id: response.headers.get('X-Correlation-ID') ?? '',
+    });
+    throw new AriseAPIError({
+      code: typeof detail?.code === 'string' ? detail.code : `HTTP_${response.status}`,
+      message: typeof detail?.message === 'string' ? detail.message
+        : typeof detail?.detail === 'string' ? detail.detail
+        : response.statusText || `Request failed with HTTP ${response.status}`,
+      recoverable: detail?.recoverable === true,
+      retry_after: typeof detail?.retry_after === 'number' ? detail.retry_after : undefined,
+      suggested_actions: Array.isArray(detail?.suggested_actions)
+        ? detail.suggested_actions.filter((action: unknown) => typeof action === 'string') : [],
+      context: { ...context, ...detail?.context },
+    });
   }
-  return response.json();
+  const content = await response.text();
+  return content.length ? JSON.parse(content) : undefined;
 }
 
 export async function withRetry<T>(
@@ -65,29 +81,30 @@ export async function withRetry<T>(
   } = {}
 ): Promise<T> {
   const { maxAttempts = 3, baseDelay = 1000, onRetry } = options;
-  let lastError: AriseAPIError;
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
+      !Number.isFinite(baseDelay) || baseDelay < 0) {
+    throw new RangeError('Retry options require a positive attempt count and a nonnegative delay');
+  }
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (error) {
-      lastError = error as AriseAPIError;
-
-      if (!lastError.isRecoverable || attempt === maxAttempts) {
-        throw lastError;
+      if (!(error instanceof AriseAPIError) || !error.isRecoverable || attempt === maxAttempts) {
+        throw error;
       }
 
-      const delay = baseDelay * Math.pow(2, attempt - 1) * (0.5 + Math.random());
+      const delay = Math.max((error.retryAfter ?? 0) * 1000,
+        baseDelay * Math.pow(2, attempt - 1) * (0.5 + Math.random()));
 
       if (onRetry) {
-        await onRetry(lastError, attempt);
+        await onRetry(error, attempt);
       }
 
       await new Promise(resolve => setTimeout(resolve, delay));
     }
   }
 
-  throw lastError!;
 }
 
 // Result type for TypeScript (similar to Rust Result)

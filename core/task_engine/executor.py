@@ -21,6 +21,8 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Callable, Awaitable
 
 from core.task_engine.models import Task, TaskStep, TaskStateMachine, TaskStatus, ResourceLimits, TaskKind
+from core.policy_engine import get_policy_engine
+from core.policy_engine.models import ApprovalStatus, Capability, Decision
 from core.events import get_event_bus
 from core.events.models import Event, EventPriority
 from core.structured_logging import get_logger, log_structured
@@ -145,11 +147,14 @@ class ShellExecutor(ToolExecutor):
                 return ExecutionResult(
                     success=False,
                     error=f"Command timed out after {timeout}s",
-                    stdout=stdout.decode() if stdout else "",
-                    stderr=stderr.decode() if stderr else "",
                     exit_code=-1,
                     duration_ms=duration_ms,
                 )
+            except asyncio.CancelledError:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                raise
 
             duration_ms = (time.perf_counter() - start_time) * 1000
 
@@ -196,7 +201,7 @@ class FilesystemExecutor(ToolExecutor):
                         error=f"File not found: {path}",
                         duration_ms=(time.perf_counter() - start_time) * 1000,
                     )
-                with open(path, "r") as f:
+                with open(path, "r", encoding=step.payload.get("encoding", "utf-8")) as f:
                     content = f.read()
                 return ExecutionResult(
                     success=True,
@@ -210,7 +215,7 @@ class FilesystemExecutor(ToolExecutor):
                 mode = step.payload.get("mode", "w")
 
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, mode) as f:
+                with open(path, mode, encoding=step.payload.get("encoding", "utf-8")) as f:
                     f.write(content)
 
                 return ExecutionResult(
@@ -514,13 +519,7 @@ class TaskExecutor:
         elif self.sandbox_config.type == SandboxType.DOCKER:
             return DockerRunner(self.sandbox_config)
         else:
-            # Fallback to direct for unsupported types
-            log_structured(
-                logger, logging.WARNING,
-                "Sandbox type not fully implemented, using direct",
-                sandbox_type=self.sandbox_config.type,
-            )
-            return DirectRunner()
+            raise ValueError(f"Unsupported sandbox type: {self.sandbox_config.type}")
 
     def register_tool_executor(self, executor: ToolExecutor) -> None:
         """Register a custom tool executor."""
@@ -565,7 +564,6 @@ class TaskExecutor:
             resource_limits = ResourceLimits.from_dict(step.payload["resource_limits"])
 
         # Update step status
-        TaskStateMachine.transition(task, TaskStatus.RUNNING)
         step.status = TaskStatus.RUNNING
         step.started_at = datetime.now(timezone.utc)
 
@@ -589,7 +587,16 @@ class TaskExecutor:
             )
 
         try:
-            result = await executor.execute(step, resource_limits, context)
+            if step.kind == TaskKind.SHELL_EXEC and self.sandbox_config.type == SandboxType.DOCKER:
+                command = step.payload["command"]
+                args = ["sh", "-c", command] if step.payload.get("shell", True) else shlex.split(command)
+                result = await self._sandbox_runner.run(
+                    args, context["work_dir"], self.sandbox_config.env_vars,
+                    resource_limits, min(resource_limits.timeout_seconds, step.payload.get("timeout", 300)),
+                )
+                result.output = {"stdout": result.stdout, "stderr": result.stderr}
+            else:
+                result = await executor.execute(step, resource_limits, context)
 
             # Update step with result
             step.completed_at = datetime.now(timezone.utc)
@@ -607,6 +614,9 @@ class TaskExecutor:
                 if bus:
                     event = Event(
                         type="tasks.step_completed",
+                        task_id=task.task_id,
+                        source="task_executor",
+                        correlation_id=task.correlation_id,
                         payload={
                             "task_id": task.task_id,
                             "step_id": step.step_id,
@@ -634,6 +644,35 @@ class TaskExecutor:
                 error=str(e),
             )
             return ExecutionResult(success=False, error=str(e))
+
+    async def _authorize(self, task: Task, step: TaskStep, work_dir: str) -> None:
+        policy = await get_policy_engine()
+        if policy is None:
+            raise PermissionError("Policy engine unavailable")
+        capability = Capability.NETWORK_HTTP if step.kind == TaskKind.HTTP_REQUEST else Capability(step.kind.value)
+        if step.kind in {TaskKind.FILE_READ, TaskKind.FILE_WRITE, TaskKind.FILE_LIST}:
+            resource = os.path.realpath(os.path.join(work_dir, step.payload.get("path", ".")))
+        else:
+            resource = str(step.payload.get("url") or step.payload.get("command") or step.kind.value)
+        evaluation = await policy.evaluate(
+            capability, subject="local_user", resource=resource,
+            context={"task_id": task.task_id, "step_id": step.step_id, "resource": resource,
+                     "scope": {"exact": resource}},
+        )
+        if evaluation.decision == Decision.ALLOW:
+            return
+        if evaluation.decision == Decision.DENY:
+            raise PermissionError(evaluation.reasoning)
+        approval = policy.get_approval(evaluation.required_approvals[0])
+        if approval is None:
+            raise PermissionError("Approval request unavailable")
+        TaskStateMachine.transition(task, TaskStatus.WAITING_APPROVAL)
+        task.metadata["approval_id"] = approval.approval_id
+        while approval.status == ApprovalStatus.PENDING and not approval.is_expired():
+            await asyncio.sleep(0.1)
+        if approval.status != ApprovalStatus.GRANTED:
+            raise PermissionError("Approval denied or expired")
+        TaskStateMachine.transition(task, TaskStatus.RUNNING)
 
     async def execute_task(
         self,
@@ -676,13 +715,14 @@ class TaskExecutor:
                 if checkpoint_callback and i > 0:
                     await checkpoint_callback(task)
 
+                await self._authorize(task, step, context["work_dir"])
                 # Execute step
                 result = await self.execute_step(step, task, context)
 
                 # Handle failure
                 if not result.success:
                     # Check if should retry
-                    if step.retry_count < step.max_retries:
+                    if step.kind in {TaskKind.FILE_READ, TaskKind.FILE_LIST} and step.retry_count < step.max_retries:
                         step.retry_count += 1
                         log_structured(
                             logger, logging.WARNING,

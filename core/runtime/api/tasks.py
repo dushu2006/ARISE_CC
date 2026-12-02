@@ -5,6 +5,7 @@ Provides REST API for task management per OpenAPI spec.
 """
 
 from __future__ import annotations
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, WebSocket, WebSocketDisconnect
@@ -254,7 +255,7 @@ async def list_tasks(
     )
 
     return TaskListResponse(
-        tasks=[_task_to_response(t) for t in result["tasks"]],
+        tasks=[_task_to_response(engine.get_task(t["task_id"])) for t in result["tasks"]],
         total=result["total"],
         page=result["page"],
         page_size=result["page_size"],

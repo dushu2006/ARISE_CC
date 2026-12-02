@@ -1,0 +1,31 @@
+:root { color-scheme: dark; font: 16px/1.5 "Segoe UI", sans-serif; color: #e8edf0; background: #111616; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1080px; margin: auto; padding: 24px clamp(20px, 5vw, 64px) 64px; }
+header, header span, .primary { display: flex; align-items: center; gap: 10px; }
+header { justify-content: space-between; border-bottom: 1px solid #35413e; padding-bottom: 18px; }
+header span { color: #b2c2ba; font-size: .875rem; }
+.brand { color: #b4e6cc; font-weight: 700; letter-spacing: .1em; }
+h1 { font-size: clamp(2.2rem, 5vw, 3.8rem); font-weight: 520; letter-spacing: -.04em; margin: 50px 0 32px; }
+h2 { font-size: 1.2rem; margin: 0 0 22px; }
+h3 { font-size: 1rem; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: clamp(28px, 6vw, 70px); }
+section { border-top: 1px solid #43504a; padding-top: 22px; min-width: 0; }
+label { display: grid; gap: 6px; margin-bottom: 18px; }
+input, textarea, select, button { font: inherit; border-radius: 5px; }
+input, select, textarea { width: 100%; padding: 10px; color: inherit; background: #1c2421; border: 1px solid #59675f; }
+textarea { min-height: 110px; resize: vertical; }
+button { cursor: pointer; border: 1px solid #617268; color: inherit; background: #202a25; padding: 8px 14px; margin: 0 5px 5px 0; }
+button:hover, button[aria-pressed=true] { background: #304238; }
+.primary { background: #b4e6cc; color: #142119; border: 0; font-weight: 650; }
+.primary:hover { background: #c8f2db; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #c3f0cc; outline-offset: 3px; }
+p, code { color: #b7c6bf; }
+ul { list-style: none; padding: 0; max-height: 40vh; overflow: auto; }
+.row { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; text-align: left; }
+.row span, code { font-size: .8rem; }
+pre { padding: 12px; background: #1c2421; overflow: auto; max-height: 34vh; white-space: pre-wrap; overflow-wrap: anywhere; }
+[role=alert] { color: #ffbdac; }
+::selection { background: #b4e6cc; color: #101b15; }
+@media (max-width: 680px) { .columns { grid-template-columns: 1fr; } h1 { margin-top: 32px; } }

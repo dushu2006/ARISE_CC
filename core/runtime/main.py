@@ -58,7 +58,7 @@ from core.runtime.api.policy import router as policy_router
 
 # Task Engine
 from core.task_engine import init_task_engine, shutdown_task_engine, TaskEngineConfig
-from core.task_engine.executor import SandboxConfig
+from core.task_engine.executor import SandboxConfig, SandboxType
 
 # Policy Engine
 from core.policy_engine import init_policy_engine, shutdown_policy_engine
@@ -141,7 +141,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             max_checkpoints_per_task=config.task_engine.max_checkpoints_per_task,
             task_timeout_seconds=config.task_engine.task_timeout_seconds,
             sandbox=SandboxConfig(
-                type=config.task_engine.sandbox.type,
+                type=SandboxType(config.task_engine.sandbox.type) if config.task_engine.sandbox.enabled else SandboxType.NONE,
                 docker_image=config.task_engine.sandbox.docker_image,
                 memory_limit_mb=config.task_engine.sandbox.memory_limit_mb,
                 cpu_limit_percent=config.task_engine.sandbox.cpu_limit_percent,
@@ -153,13 +153,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             fair_scheduling=config.task_engine.fair_scheduling,
             persistence_enabled=config.task_engine.persistence_enabled,
         )
-        await init_task_engine(task_engine_config)
-        log_structured(logger, logging.INFO, "Task engine initialized")
-
         # Initialize Policy Engine
         policy_engine_config = config.policy_engine
         await init_policy_engine(policy_engine_config)
         log_structured(logger, logging.INFO, "Policy engine initialized")
+        await init_task_engine(task_engine_config)
+        log_structured(logger, logging.INFO, "Task engine initialized")
 
         # Store config in app state for access in routes
         app.state.config = config
@@ -177,13 +176,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     log_structured(logger, logging.INFO, "Shutting down ARISE application")
 
     try:
-        # Shutdown Policy Engine
-        await shutdown_policy_engine()
-        log_structured(logger, logging.INFO, "Policy engine stopped")
-
         # Shutdown Task Engine
         await shutdown_task_engine()
         log_structured(logger, logging.INFO, "Task engine stopped")
+        await shutdown_policy_engine()
+        log_structured(logger, logging.INFO, "Policy engine stopped")
 
         # Stop event bus
         await shutdown_event_bus()
@@ -242,7 +239,7 @@ def create_app() -> FastAPI:
     # CORS middleware
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=config.security.cors_origins or ["*"],
+        allow_origins=config.security.cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -253,6 +250,9 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def correlation_id_middleware(request: Request, call_next):
         """Add correlation ID to request and response headers."""
+        origin = request.headers.get("origin")
+        if origin and "*" not in config.security.cors_origins and origin not in config.security.cors_origins:
+            return JSONResponse(status_code=403, content={"detail": "Untrusted request origin"})
         import uuid
         from core.events.tracing import correlation_context, inject_trace_headers
 

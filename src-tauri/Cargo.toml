@@ -12,23 +12,12 @@ tauri-build = { version = "2.0", features = [] }
 
 [dependencies]
 # Tauri 2
-tauri = { version = "2.0", features = [
-    "shell",
-    "dialog",
-    "fs",
-    "http",
-    "updater",
-    "notification",
-    "global-shortcut",
-    "clipboard",
-    "positioner",
-    "single-instance",
-] }
+tauri = { version = "2.0", features = ["tray-icon"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_toml = "0.8"
+serde_yaml = "0.9"
 
 # Async Runtime
 tokio = { version = "1.0", features = ["full", "rt-multi-thread", "macros"] }
@@ -36,7 +25,7 @@ tokio = { version = "1.0", features = ["full", "rt-multi-thread", "macros"] }
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-tracing-appender = "0.6"
+tracing-appender = "0.2"
 
 # Windows-specific
 windows = { version = "0.58", features = [
@@ -93,8 +82,3 @@ strip = true
 
 [profile.dev]
 debug = true
-
-[workspace]
-members = [
-    "src-tauri",
-]

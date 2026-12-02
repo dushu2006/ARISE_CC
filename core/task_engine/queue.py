@@ -176,10 +176,6 @@ class TaskQueue:
             self._processing.add(entry.task.task_id)
             entry.attempts += 1
 
-            # Update task status
-            TaskStateMachine.transition(entry.task, TaskStatus.RUNNING)
-            entry.task.started_at = datetime.now(timezone.utc)
-
             self._dequeued_count += 1
 
             log_structured(
@@ -372,6 +368,9 @@ class TaskQueue:
             from core.events.models import Event, EventPriority
             event = Event(
                 type="tasks.enqueued",
+                source="task_queue",
+                task_id=task.task_id,
+                correlation_id=task.correlation_id,
                 payload={
                     "task_id": task.task_id,
                     "kind": task.kind.value,

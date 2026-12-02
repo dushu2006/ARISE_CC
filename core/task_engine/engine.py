@@ -77,6 +77,8 @@ class TaskEngine:
         self._worker_tasks: List[asyncio.Task] = []
         self._running = False
         self._task_results: Dict[str, TaskResult] = {}
+        self._tasks: Dict[str, Task] = {}
+        self._executions: Dict[str, asyncio.Task] = {}
         self._waiters: Dict[str, List[asyncio.Future]] = {}
 
     async def initialize(self) -> None:
@@ -90,6 +92,7 @@ class TaskEngine:
             fair_scheduling=self.config.fair_scheduling,
         )
         await self._queue.initialize()
+        self._tasks.update((task.task_id, task) for task in self._queue.get_all_queued_tasks())
 
         # Initialize checkpoint manager
         checkpoint_config = CheckpointConfig(
@@ -189,7 +192,10 @@ class TaskEngine:
             task.trace_id = str(uuid.uuid4())[:12]
 
         # Enqueue
+        if task.task_id in self._tasks:
+            raise ValueError(f"Task ID already exists: {task.task_id}")
         task_id = self._queue.enqueue(task)
+        self._tasks[task_id] = task
 
         log_structured(logger, logging.INFO, "Task submitted", task_id=task_id, kind=task.kind.value)
 
@@ -220,16 +226,7 @@ class TaskEngine:
 
     def get_task(self, task_id: str) -> Optional[Task]:
         """Get a task by ID (from queue or results)."""
-        if self._queue:
-            task = self._queue.get_task(task_id)
-            if task:
-                return task
-
-        # Check completed tasks
-        if task_id in self._task_results:
-            return self._task_results[task_id].__dict__.get("_task")  # Not ideal but works
-
-        return None
+        return self._tasks.get(task_id)
 
     def get_task_status(self, task_id: str) -> Optional[TaskStatus]:
         """Get task status."""
@@ -251,12 +248,7 @@ class TaskEngine:
         if not self._queue:
             return {"tasks": [], "total": 0, "page": page, "page_size": page_size}
 
-        all_tasks = self._queue.get_all_queued_tasks()
-
-        # Add completed tasks from results
-        for result in self._task_results.values():
-            # We'd need to store the full task - for now just return queued
-            pass
+        all_tasks = list(self._tasks.values())
 
         # Apply filters
         if status_filter:
@@ -282,18 +274,19 @@ class TaskEngine:
 
     def cancel_task(self, task_id: str) -> bool:
         """Request cancellation of a task."""
-        if not self._queue:
+        task = self.get_task(task_id)
+        if not self._queue or not task or task.is_terminal():
             return False
 
-        # If in queue, remove it
-        if self._queue.remove(task_id):
-            log_structured(logger, logging.INFO, "Task cancelled (removed from queue)", task_id=task_id)
-            return True
-
-        # If running, request cancel via executor
-        # This would need access to the specific executor running the task
-        # For now, mark as cancelled in results if found
-        log_structured(logger, logging.INFO, "Cancel requested for task", task_id=task_id)
+        execution = self._executions.get(task_id)
+        if execution:
+            execution.cancel()
+        else:
+            self._queue.remove(task_id)
+        TaskStateMachine.transition(task, TaskStatus.CANCELLED)
+        task.result = self._create_task_result(task)
+        self._task_results[task_id] = task.result
+        self._notify_waiters(task_id, task.result)
         return True
 
     # =========================================================================
@@ -407,7 +400,16 @@ class TaskEngine:
                 log_structured(logger, logging.INFO, "Worker picked up task", worker=worker_name, task_id=task.task_id)
 
                 # Execute task
-                await self._execute_task_with_checkpoints(task)
+                execution = asyncio.create_task(self._execute_task_with_checkpoints(task))
+                self._executions[task.task_id] = execution
+                try:
+                    await execution
+                except asyncio.CancelledError:
+                    if not self._running:
+                        raise
+                    self._queue.record_completion(task.task_id, success=False)
+                finally:
+                    del self._executions[task.task_id]
 
             except asyncio.CancelledError:
                 break
@@ -426,6 +428,11 @@ class TaskEngine:
                 self._checkpoint_manager.create_checkpoint(t, trigger="periodic")
 
         try:
+            TaskStateMachine.transition(task, TaskStatus.UNDERSTANDING)
+            TaskStateMachine.transition(task, TaskStatus.PLANNING)
+            if not task.steps:
+                raise ValueError("Task has no executable steps")
+            TaskStateMachine.transition(task, TaskStatus.READY)
             # Execute
             completed_task = await self._executor.execute_task(
                 task,
@@ -451,6 +458,9 @@ class TaskEngine:
                 if bus:
                     event = Event(
                         type="tasks.completed",
+                        source="task_engine",
+                        task_id=task.task_id,
+                        correlation_id=task.correlation_id,
                         payload={
                             "task_id": task.task_id,
                             "status": completed_task.status.value,
@@ -487,6 +497,9 @@ class TaskEngine:
                 completed_at=datetime.now(timezone.utc),
             )
             self._task_results[task.task_id] = result
+            task.status = result.status
+            task.completed_at = result.completed_at
+            task.result = result
             self._queue.record_completion(task.task_id, success=False)
             self._notify_waiters(task.task_id, result)
 

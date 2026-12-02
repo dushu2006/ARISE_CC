@@ -972,8 +972,11 @@ export async function loadConfig(): Promise<AppConfig> {
     const response = await fetch('/api/config');
     if (response.ok) {
       const data = await response.json();
-      configCache = data.config;
-      return configCache;
+      const config: AppConfig = data.config;
+      if (config && typeof config === 'object') {
+        configCache = config;
+        return config;
+      }
     }
   } catch (error) {
     console.warn('Failed to load config from API, using defaults:', error);
@@ -1001,7 +1004,7 @@ export function resetConfig(): void {
 
 export async function isFeatureEnabled(key: string, context?: Record<string, any>): Promise<boolean> {
   try {
-    const response = await fetch('/api/feature-flags/evaluate', {
+    const response = await fetch('/api/config/feature-flags/evaluate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key, context }),
@@ -1018,7 +1021,7 @@ export async function isFeatureEnabled(key: string, context?: Record<string, any
 
 export async function getFeatureValue<T>(key: string, context?: Record<string, any>, defaultValue?: T): Promise<T> {
   try {
-    const response = await fetch('/api/feature-flags/evaluate', {
+    const response = await fetch('/api/config/feature-flags/evaluate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key, context }),

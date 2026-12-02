@@ -5,7 +5,7 @@ All Pydantic models for the layered configuration system.
 
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -122,6 +122,7 @@ class TaskPriority(int, Enum):
     LOWEST = 1
     LOW = 2
     BELOW_NORMAL = 3
+    MEDIUM_LOW = 4
     NORMAL = 5
     ABOVE_NORMAL = 6
     HIGH = 7
@@ -476,8 +477,12 @@ class SecurityConfig(BaseModel):
     audit: SecurityAuditConfig = Field(default_factory=SecurityAuditConfig)
     encryption: EncryptionConfig = Field(default_factory=EncryptionConfig)
     # CORS and trusted hosts
-    cors_origins: List[str] = Field(default_factory=lambda: ["*"])
-    trusted_hosts: List[str] = Field(default_factory=list)
+    cors_origins: List[str] = Field(default_factory=lambda: [
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:8000", "http://127.0.0.1:8000",
+        "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost",
+    ])
+    trusted_hosts: List[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "tauri.localhost"])
 
 
 # =============================================================================
@@ -672,7 +677,14 @@ class Settings(BaseSettings):
 
     # Environment
     environment: Environment = Environment.DEVELOPMENT
-    debug: bool = True
+    debug: bool = Field(default=True, validation_alias=AliasChoices("ARISE_DEBUG", "DEBUG"))
+
+    @field_validator("debug", mode="before")
+    @classmethod
+    def parse_debug_mode(cls, value):
+        if isinstance(value, str) and value.lower() in {"release", "debug"}:
+            return value.lower() == "debug"
+        return value
     log_level: LogLevel = LogLevel.INFO
 
     # Database
