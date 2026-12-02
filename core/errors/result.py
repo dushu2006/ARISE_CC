@@ -1,5 +1,5 @@
 # core/errors/result.py
-from typing import TypeVar, Generic, Optional, Union, Callable, Awaitable
+from typing import Any, TypeVar, Generic, Optional, Union, Callable, Awaitable
 from dataclasses import dataclass
 from core.errors.base import AriseError, ErrorContext
 

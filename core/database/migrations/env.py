@@ -14,25 +14,14 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 
 # Add the core package to path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from core.database.base import Base
 from core.database import models  # noqa: F401 - Import all models
 from core.config import load_config
 
 
-def get_alembic_config():
-    """Get the Alembic configuration object."""
-    from alembic.config import Config
-    from pathlib import Path
-
-    migrations_dir = Path(__file__).parent
-    cfg = Config(str(migrations_dir / "alembic.ini"))
-    return cfg
-
-
-# Get config for module-level use (when run by alembic)
-config = get_alembic_config()
+config = context.config
 
 # Interpret the config file for Python logging
 if config.config_file_name is not None:
@@ -126,15 +115,7 @@ def run_migrations_online() -> None:
             asyncio.run(run_async_migrations())
 
 
-# Only run migrations when this file is executed by alembic directly
-# (not when imported by db_inspect or other scripts)
-def run_alembic_migrations():
-    """Run migrations - only called by alembic command."""
-    if context.is_offline_mode():
-        run_migrations_offline()
-    else:
-        run_migrations_online()
-
-
-if __name__ == "__main__":
-    run_alembic_migrations()
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
