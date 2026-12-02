@@ -74,7 +74,7 @@ dev:
 
 dev-core:
 	@echo "Starting core FastAPI server..."
-	@cd core && poetry run uvicorn core.runtime.main:app --reload --host 0.0.0.0 --port 8000
+	@cd core && poetry run uvicorn --app-dir .. core.runtime.main:app --reload --host 0.0.0.0 --port 8000
 
 dev-tauri:
 	@echo "Starting Tauri dev mode..."
@@ -194,15 +194,15 @@ build-frontend:
 
 db-migrate:
 	@echo "Running database migrations..."
-	@cd core && poetry run alembic upgrade head
+	@cd core && poetry run alembic -c database/migrations/alembic.ini upgrade head
 
 db-rollback:
 	@echo "Rolling back last migration..."
-	@cd core && poetry run alembic downgrade -1
+	@cd core && poetry run alembic -c database/migrations/alembic.ini downgrade -1
 
 db-reset:
 	@echo "Resetting database..."
-	@cd core && poetry run alembic downgrade base && poetry run alembic upgrade head
+	@cd core && poetry run alembic -c database/migrations/alembic.ini downgrade base && poetry run alembic -c database/migrations/alembic.ini upgrade head
 
 # =============================================================================
 # Code Generation
